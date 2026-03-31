@@ -32,7 +32,7 @@ python-dotenv==1.2.1  # Required by fastmcp>=1.1.0
 
 # MCP (Model Context Protocol) - pinned versions for compatibility
 mcp==1.22.0
-fastmcp==2.13.3
+fastmcp==3.2.0
 mcp-proxy-for-aws==1.1.4
 
 # Strands Agents - pinned versions
