@@ -28,7 +28,7 @@ python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 
 # CORS
-python-dotenv==1.2.1  # Required by fastmcp>=1.1.0
+python-dotenv==1.2.2  # Required by fastmcp>=1.1.0
 
 # MCP (Model Context Protocol) - pinned versions for compatibility
 mcp==1.22.0
