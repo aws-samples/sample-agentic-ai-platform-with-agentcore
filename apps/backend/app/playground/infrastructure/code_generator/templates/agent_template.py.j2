@@ -1,7 +1,7 @@
 """Generated Agent for AgentCore Runtime
 
-Agent: {{ agent_name }}
-Version: {{ agent_version }}
+Agent: {{ agent_name_comment }}
+Version: {{ agent_version_comment }}
 Generated at: {{ generated_at }}
 
 This agent exposes:
@@ -258,15 +258,15 @@ def sanitize_mcp_tool_spec(mcp_tool):
 
 # Agent Configuration
 AGENT_CONFIG = {
-    "model_id": "{{ model_id }}",
-    "temperature": {{ temperature }},
-    "max_tokens": {{ max_tokens }},
-    "system_prompt": """{{ system_prompt | replace('"', '\\"') | replace('\n', '\\n') }}"""
+    "model_id": {{ model_id | pyliteral }},
+    "temperature": {{ temperature | pyliteral }},
+    "max_tokens": {{ max_tokens | pyliteral }},
+    "system_prompt": {{ system_prompt | pyliteral }}
 }
 
 # Session S3 Configuration
-SESSION_BUCKET = os.environ.get("SESSION_BUCKET", "{{ session_bucket }}")
-SESSION_PREFIX = os.environ.get("SESSION_PREFIX", "{{ session_prefix }}")
+SESSION_BUCKET = os.environ.get("SESSION_BUCKET", {{ session_bucket | pyliteral }})
+SESSION_PREFIX = os.environ.get("SESSION_PREFIX", {{ session_prefix | pyliteral }})
 
 {% if mcp_servers %}
 # MCP Server Clients
@@ -283,53 +283,53 @@ def _init_mcp_clients():
 {% if server.auth_type == 'iam' %}
         # AWS IAM authenticated MCP client (uses Runtime's IAM role)
         # Note: prefix removed to keep tool names short (Bedrock 64 char limit)
-        _mcp_{{ server.name }} = MCPClient(
+        _mcp_{{ server.var }} = MCPClient(
             lambda: aws_iam_streamablehttp_client(
-                endpoint="{{ server.url }}",
-                aws_region=os.environ.get("AWS_REGION", "{{ server.aws_region | default(aws_region) }}"),
+                endpoint={{ server.url | pyliteral }},
+                aws_region=os.environ.get("AWS_REGION", {{ server.aws_region | default(aws_region) | pyliteral }}),
                 aws_service="bedrock-agentcore"
             )
         )
 {% else %}
         # Standard HTTP MCP client (OAuth/API Key via headers)
         # Note: prefix removed to keep tool names short (Bedrock 64 char limit)
-        _mcp_{{ server.name }} = MCPClient(
+        _mcp_{{ server.var }} = MCPClient(
             lambda: streamablehttp_client(
-                url="{{ server.url }}"{% if server.headers %},
-                headers={{ server.headers }}{% endif %}
+                url={{ server.url | pyliteral }}{% if server.headers %},
+                headers={{ server.headers | pyliteral }}{% endif %}
             )
         )
 {% endif %}
 {% elif server.transport == 'sse' %}
         # Note: prefix removed to keep tool names short (Bedrock 64 char limit)
-        _mcp_{{ server.name }} = MCPClient(
-            lambda: sse_client("{{ server.url }}")
+        _mcp_{{ server.var }} = MCPClient(
+            lambda: sse_client({{ server.url | pyliteral }})
         )
 {% elif server.transport == 'stdio' %}
         # Note: prefix removed to keep tool names short (Bedrock 64 char limit)
-        _mcp_{{ server.name }} = MCPClient(
+        _mcp_{{ server.var }} = MCPClient(
             lambda: stdio_client(
                 StdioServerParameters(
-                    command="{{ server.command }}",
-                    args={{ server.args | default([]) }}
+                    command={{ server.command | pyliteral }},
+                    args={{ server.args | default([]) | pyliteral }}
                 )
             )
         )
 {% endif %}
         # Start the MCP client to establish connection
-        _mcp_{{ server.name }}.start()
-        clients.append(_mcp_{{ server.name }})
-        logger.info("MCP client initialized and started: {{ server.name }}")
+        _mcp_{{ server.var }}.start()
+        clients.append(_mcp_{{ server.var }})
+        logger.info("MCP client initialized and started: %s", {{ server.name | pyliteral }})
         # Debug: Check if tools are available
         try:
-            tools = _mcp_{{ server.name }}.list_tools_sync()
+            tools = _mcp_{{ server.var }}.list_tools_sync()
             tool_count = len(tools) if tools else 0
             tool_names = [t.tool_name for t in tools] if tools else []
-            logger.info(f"MCP '{{ server.name }}' tools loaded: {tool_count} tools - {tool_names}")
+            logger.info("MCP %r tools loaded: %s tools - %s", {{ server.name | pyliteral }}, tool_count, tool_names)
         except Exception as tool_err:
-            logger.warning(f"Failed to list tools for '{{ server.name }}': {tool_err}")
+            logger.warning("Failed to list tools for %r: %s", {{ server.name | pyliteral }}, tool_err)
     except Exception as e:
-        logger.error(f"Failed to initialize MCP client '{{ server.name }}': {e}", exc_info=True)
+        logger.error("Failed to initialize MCP client %r: %s", {{ server.name | pyliteral }}, e, exc_info=True)
 {% endfor %}
     return clients
 

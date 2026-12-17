@@ -15,6 +15,7 @@ import boto3
 from botocore.config import Config
 
 from app.config import settings
+from app.shared.codegen_safety import image_tag_text
 
 logger = logging.getLogger(__name__)
 
@@ -536,7 +537,9 @@ class AgentCoreClient:
         # version에서 v 접두사 제거 후 통일된 형식으로 생성
         version_clean = version.lstrip("v")
         version_tag = version_clean.replace(".", "-")
-        return f"{agent_short}-v{version_tag}"
+        # 태그는 CodeBuild 환경 변수(IMAGE_TAG)로 전달되어 docker 명령에 쓰이므로
+        # 이미지 태그에 허용되는 문자([A-Za-z0-9_.-])만 남긴다.
+        return image_tag_text(f"{agent_short}-v{version_tag}")
 
     async def create_runtime_with_container(
         self,

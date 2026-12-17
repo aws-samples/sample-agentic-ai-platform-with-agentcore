@@ -50,8 +50,8 @@ class TestAgentCodeGenerator:
             "temperature": 0.7,
             "max_tokens": 2000,
             "knowledge_bases": [
-                {"id": "kb-001", "name": "Product KB"},
-                {"id": "kb-002", "name": "FAQ KB"}
+                {"id": "kb-001", "name": "Product KB", "knowledge_base_id": "KBID000001"},
+                {"id": "kb-002", "name": "FAQ KB", "knowledge_base_id": "KBID000002"}
             ]
         }
 
@@ -62,11 +62,14 @@ class TestAgentCodeGenerator:
         assert "agent.py" in files
         assert "kb_tools.py" in files
         assert "requirements.txt" in files
-        # KB IDs are embedded in agent.py as KB_IDS variable
-        assert "kb-001" in files["agent.py"]
-        assert "kb-002" in files["agent.py"]
-        # kb_tools.py contains the utility functions
-        assert "create_kb_tools" in files["kb_tools.py"]
+        # agent.py loads the KB tools from kb_tools.py
+        assert "from kb_tools import get_kb_tools" in files["agent.py"]
+        # kb_tools.py has one retrieval tool per KB, named with a valid identifier
+        assert "def retrieve_from_Product_KB(" in files["kb_tools.py"]
+        assert "def retrieve_from_FAQ_KB(" in files["kb_tools.py"]
+        assert "KBID000001" in files["kb_tools.py"]
+        assert "KBID000002" in files["kb_tools.py"]
+        compile(files["kb_tools.py"], "kb_tools.py", "exec")
 
     def test_generate_agent_with_session_manager(self, code_generator):
         """Session Manager가 있는 Agent 코드 생성 테스트"""
@@ -125,10 +128,11 @@ class TestAgentCodeGenerator:
         # Act
         files = code_generator.generate(agent_config)
 
-        # Assert - KB IDs are embedded in agent.py as KB_IDS variable
+        # Assert - the KB id is used as the Bedrock KB id in kb_tools.py
         assert "agent.py" in files
         assert "kb_tools.py" in files
-        assert "kb-string-id-001" in files["agent.py"]
+        assert "kb-string-id-001" in files["kb_tools.py"]
+        compile(files["kb_tools.py"], "kb_tools.py", "exec")
 
 
 class TestTemplateRendering:

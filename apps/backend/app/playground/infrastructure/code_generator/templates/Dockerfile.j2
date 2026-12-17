@@ -1,6 +1,6 @@
 # Generated Dockerfile for AgentCore Runtime (Container Deployment)
-# Agent: {{ agent_name }}
-# Version: {{ agent_version }}
+# Agent: {{ agent_name_comment }}
+# Version: {{ agent_version_comment }}
 # Generated at: {{ generated_at }}
 #
 # Build: docker build --platform linux/arm64 -t {{ image_name }}:{{ image_tag }} .
@@ -36,11 +36,6 @@ COPY agent.py .
 {% if knowledge_bases %}
 COPY kb_tools.py .
 {% endif %}
-{% if additional_files %}
-{% for file in additional_files %}
-COPY {{ file }} .
-{% endfor %}
-{% endif %}
 
 # Expose port (AgentCore Runtime expects 8080)
 EXPOSE 8080
@@ -48,11 +43,6 @@ EXPOSE 8080
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
-{% if environment_variables %}
-{% for key, value in environment_variables.items() %}
-ENV {{ key }}="{{ value }}"
-{% endfor %}
-{% endif %}
 
 # Health check endpoint
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
