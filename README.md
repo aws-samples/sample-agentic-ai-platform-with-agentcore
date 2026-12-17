@@ -189,6 +189,11 @@ This command will:
 
 Refer to the project's [CLAUDE.md](./CLAUDE.md) for development environment setup specific to this codebase, including platform-specific development notes and configuration details.
 
+### Security Notes
+
+- **The backend has no real login.** `apps/backend/app/middleware/auth.py` is a development stub: with `SKIP_AUTH=true` (the default) every request is treated as one fixed development user, and with `SKIP_AUTH=false` the only accepted credential is a fixed development token. No Cognito or other JWT validation is implemented. Replace this middleware with real token validation before you deploy the platform for more than one user or make it reachable from the internet.
+- **Agent settings become code.** The Playground renders agent settings (name, model, system prompt, MCP servers, Knowledge Bases) into a Dockerfile and Python files that are built on CodeBuild and run on AgentCore Runtime under the platform's IAM roles. The API validates the agent name and model ID, and the generator writes every value as an escaped literal. If you add a new setting to the templates in `apps/backend/app/playground/infrastructure/code_generator/templates/`, emit it with the `pyliteral` filter and never as raw text.
+
 ## Deployment
 
 ### Automated CI/CD Pipeline

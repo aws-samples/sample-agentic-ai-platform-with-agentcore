@@ -8,7 +8,17 @@ from datetime import datetime
 from typing import Any
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+
+from app.shared.codegen_safety import (
+    comment_text,
+    image_tag_text,
+    py_literal,
+    to_identifier,
+    validate_image_uri,
+    validate_model_id,
+    validate_tool_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +43,14 @@ class AgentCodeGenerator:
             loader=FileSystemLoader(str(TEMPLATE_DIR)),
             trim_blocks=True,
             lstrip_blocks=True,
-            autoescape=select_autoescape()
+            autoescape=select_autoescape(),
+            # A missing value must fail the render instead of becoming "".
+            undefined=StrictUndefined
         )
+        # Templates produce a Dockerfile and Python source, where HTML
+        # autoescaping does nothing. Request values reach Python code only
+        # through this filter, which writes them as Python literals.
+        self.env.filters["pyliteral"] = py_literal
 
     def generate(
         self,
@@ -104,7 +120,7 @@ class AgentCodeGenerator:
         # buildspec.yml 생성 (CodeBuild용)
         files["buildspec.yml"] = self._generate_buildspec(base_image_uri=base_image_uri)
 
-        logger.info(f"Generated {len(files)} files for agent {agent_config.get('agent_name')} (container)")
+        logger.info("Generated %d files for agent %r (container)", len(files), agent_config.get("agent_name"))
         return files
 
     def _generate_buildspec(self, base_image_uri: str = None, include_runtime: bool = True) -> str:
@@ -196,13 +212,13 @@ class AgentCodeGenerator:
                   build:
                     commands:
                       - echo "Building ARM64 Docker image with base image..."
-                      - docker buildx build --platform linux/arm64 --load -t $ECR_REPOSITORY_URL:$IMAGE_TAG .
+                      - docker buildx build --platform linux/arm64 --load -t "$ECR_REPOSITORY_URL:$IMAGE_TAG" .
                       - echo "Build completed on $(date)"
 
                   post_build:
                     commands:
                       - echo "Pushing Docker image to ECR..."
-                      - docker push $ECR_REPOSITORY_URL:$IMAGE_TAG
+                      - docker push "$ECR_REPOSITORY_URL:$IMAGE_TAG"
                       - echo "Push completed on $(date)"
                       - echo "Image URI - $ECR_REPOSITORY_URL:$IMAGE_TAG"
                 """) + runtime_commands
@@ -228,13 +244,13 @@ class AgentCodeGenerator:
                   build:
                     commands:
                       - echo "Building ARM64 Docker image with Buildx..."
-                      - docker buildx build --platform linux/arm64 --load -t $ECR_REPOSITORY_URL:$IMAGE_TAG .
+                      - docker buildx build --platform linux/arm64 --load -t "$ECR_REPOSITORY_URL:$IMAGE_TAG" .
                       - echo "Build completed on $(date)"
 
                   post_build:
                     commands:
                       - echo "Pushing Docker image to ECR..."
-                      - docker push $ECR_REPOSITORY_URL:$IMAGE_TAG
+                      - docker push "$ECR_REPOSITORY_URL:$IMAGE_TAG"
                       - echo "Push completed on $(date)"
                       - echo "Image URI - $ECR_REPOSITORY_URL:$IMAGE_TAG"
                 """) + runtime_commands
@@ -254,30 +270,47 @@ class AgentCodeGenerator:
         tools = agent_config.get("tools", [])
         mcp_servers = agent_config.get("mcp_servers", [])
 
+        # 생성 코드에 들어가는 값 검증 (allowlist). 실패 시 ValueError
+        model_id = validate_model_id(
+            agent_config.get("model_id", "anthropic.claude-3-sonnet-20240229-v1:0")
+        )
+        tools = [validate_tool_name(t) for t in tools]
+        if base_image_uri:
+            validate_image_uri(base_image_uri)
+
         # KB 설정 정규화
+        # - var: 함수명/도구명에 쓰는 식별자 ([A-Za-z0-9_]만, 중복 없음)
+        # - label: docstring에 표시하는 이름 (따옴표, 줄바꿈 등 제거)
         normalized_kbs = []
+        used_kb_vars = set()
         for kb in knowledge_bases:
             if isinstance(kb, str):
                 # Legacy: KB ID만 전달된 경우 (현재는 사용하지 않음)
-                logger.warning(f"KB passed as string: {kb}. Should be dict with id, name, knowledge_base_id")
+                logger.warning("KB passed as string: %r. Should be dict with id, name, knowledge_base_id", kb)
+                kb = {"id": kb, "name": kb[:8], "knowledge_base_id": kb}
+            if isinstance(kb, dict):
+                kb_id = str(kb.get("id") or "")
+                kb_name = str(kb.get("name") or kb_id)
                 normalized_kbs.append({
-                    "id": kb,
-                    "name": kb[:8],
-                    "knowledge_base_id": kb
-                })
-            elif isinstance(kb, dict):
-                normalized_kbs.append({
-                    "id": kb.get("id"),
-                    "name": kb.get("name"),
-                    "knowledge_base_id": kb.get("knowledge_base_id")
+                    "id": kb_id,
+                    "name": kb_name,
+                    "knowledge_base_id": str(kb.get("knowledge_base_id") or ""),
+                    # Bedrock 도구 이름 제한(64자): "retrieve_from_" + 40자 + 중복 접미사
+                    "var": to_identifier(kb_name, fallback=kb_id or "kb", used=used_kb_vars, max_length=40),
+                    "label": comment_text(kb_name),
                 })
 
         # MCP 서버 설정 정규화
+        # - var: 변수명에 쓰는 식별자 ([A-Za-z0-9_]만, 중복 없음)
+        # - 나머지 값은 템플릿에서 pyliteral 필터로만 출력
         normalized_mcp = []
+        used_mcp_vars = set()
         for server in mcp_servers:
             if isinstance(server, dict):
+                mcp_name = str(server.get("name") or "mcp_server")
                 normalized_mcp.append({
-                    "name": server.get("name", "mcp_server"),
+                    "name": mcp_name,
+                    "var": to_identifier(mcp_name, fallback="server", used=used_mcp_vars),
                     "transport": server.get("transport", "http"),
                     "url": server.get("url", ""),
                     "headers": server.get("headers"),
@@ -289,22 +322,30 @@ class AgentCodeGenerator:
 
         # 이미지 이름 생성 (agent_id 기반)
         agent_id = agent_config.get("agent_id", "agent")
-        agent_name = agent_config.get("agent_name", "Playground Agent")
-        version = agent_config.get("version", "1.0.0")
+        agent_name = str(agent_config.get("agent_name") or "Playground Agent")
+        version = str(agent_config.get("version") or "1.0.0")
 
-        # 이미지 이름: 알파벳, 숫자, 하이픈만 허용
-        safe_name = "".join(c if c.isalnum() or c == "-" else "-" for c in agent_name.lower())
+        # 이미지 이름/태그: ASCII 알파벳, 숫자, 하이픈(태그는 . _ 포함)만 허용
+        safe_name = "".join(
+            c if (c.isascii() and c.isalnum()) or c == "-" else "-" for c in agent_name.lower()
+        )[:100]
         image_name = f"agentcore-{safe_name}"
-        image_tag = version.replace(".", "-")
+        image_tag = image_tag_text(version.replace(".", "-"))
 
+        temperature = agent_config.get("temperature")
+        max_tokens = agent_config.get("max_tokens")
+        system_prompt = agent_config.get("system_prompt")
+
+        # 원본 agent_name / version 은 템플릿에 전달하지 않는다.
+        # 주석과 docstring 에는 정제된 *_comment 값만 사용한다.
         return {
             "agent_id": agent_id,
-            "agent_name": agent_name,
-            "agent_version": version,
-            "model_id": agent_config.get("model_id", "anthropic.claude-3-sonnet-20240229-v1:0"),
-            "system_prompt": agent_config.get("system_prompt", "You are a helpful assistant."),
-            "temperature": agent_config.get("temperature", 0.7),
-            "max_tokens": agent_config.get("max_tokens", 2000),
+            "agent_name_comment": comment_text(agent_name),
+            "agent_version_comment": comment_text(version),
+            "model_id": model_id,
+            "system_prompt": "You are a helpful assistant." if system_prompt is None else str(system_prompt),
+            "temperature": 0.7 if temperature is None else float(temperature),
+            "max_tokens": 2000 if max_tokens is None else int(max_tokens),
             "knowledge_bases": normalized_kbs,
             "tools": tools,
             "has_tools": bool(tools),
@@ -319,8 +360,6 @@ class AgentCodeGenerator:
             "image_tag": image_tag,
             "python_version": "3.13",
             "enable_otel": True,
-            "additional_files": [],
-            "environment_variables": {},
             "base_image_uri": base_image_uri or "",
             "aws_region": settings.AWS_REGION
         }
